@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Mi inventario</title>
+<link rel="apple-touch-icon" href="icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Inventario"><meta name="theme-color" content="#111214">
+<meta name="claude:search" content="Aplicación de inventario, ventas y compras. Permite escanear códigos de barras, controlar stock, ver productos agotados y revisar el historial.">
+<style>
+:root{--bg:#eef1f4;--s:#fff;--t:#17212b;--m:#5d6b78;--a:#0b6b57;--r:#c62828;--rb:#fde3e3;--l:#d3dae1;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#10161c;--s:#1a232c;--t:#e8eef3;--m:#9fadba;--a:#3cbf9f;--r:#ff8a80;--rb:#4a2024;--l:#31404d;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#10161c;--s:#1a232c;--t:#e8eef3;--m:#9fadba;--a:#3cbf9f;--r:#ff8a80;--rb:#4a2024;--l:#31404d;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:16px system-ui,sans-serif}
+main{max-width:720px;margin:auto;padding:12px}
+nav{display:flex;gap:4px;flex-wrap:wrap}nav button{flex:1}
+button,input,select{font:inherit;color:var(--t);background:var(--s);border:1px solid var(--l);border-radius:8px;padding:10px}
+button{cursor:pointer}.p,nav .on{background:var(--a);color:var(--bg);border-color:var(--a)}
+input,select{width:100%}label{display:block;font-size:13px;color:var(--m)}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+.c{display:flex;gap:10px;align-items:center;background:var(--s);border:1px solid var(--l);border-radius:8px;padding:8px;margin:6px 0}
+.c div{flex:1;min-width:0;overflow-wrap:anywhere}.c img{width:56px;height:56px;object-fit:cover;border-radius:6px}
+.c input,.c select{width:auto;max-width:120px}
+.low{background:var(--rb);border-color:var(--r);color:var(--r)}small{color:var(--m)}h2{font-size:20px}
+#msg{min-height:22px;margin:8px 0;font-weight:600}
+:root,:root[data-theme]{--bg:#111214;--s:#1e2023;--t:#f2f2f2;--m:#a6a9ae;--a:#f5ab1e;--r:#ff8a80;--rb:#3d1f20;--l:#3a3d42;color-scheme:dark}
+button,input,select{min-height:48px;border-radius:12px}.p{width:100%;font-weight:700;font-size:18px}
+nav{position:sticky;top:0;background:var(--bg);padding:6px 0;display:grid;grid-template-columns:repeat(4,1fr)}nav button{font-size:13px;padding:6px 2px}
+.c{border-radius:14px;padding:12px;flex-wrap:wrap}.c img{width:72px;height:72px}h2{color:var(--a)}video{width:100%;border-radius:12px}
+</style></head><body><main>
+<nav id="nav"></nav><div id="msg" role="status">Cargando tus datos…</div>
+<div id="scan"><div class="g"><input id="code" placeholder="Escanea o escribe el código" autocomplete="off"><button id="cam">Usar cámara</button></div><div id="reader"></div></div>
+<div id="view"></div></main>
+<script src="html5-qrcode.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),bs=n=>'Bs '+(+n||0).toFixed(2);
+const TABS={ven:'🛒 Vender',com:'📦 Comprar',inv:'📋 Stock',ago:'⛔ Agotados',res:'📊 Resumen',his:'🕘 Historial',aj:'⚙️ Ajustes'};let stream,url=localStorage.getItem('inv-url')||'',es;const inc=n=>({'.sv':{increment:n}});const newId=()=>'m'+Date.now()+Math.random().toString(36).slice(2,6);
+const TIPOS={u:['Unidad','pu'],ud:['Unidad (precio docena)','pud'],d:['Docena','pd'],c:['Caja','pc']};
+let tab='ven',P={},M={},cart=[],photo='',ready=false,busy=false,colP,colM,cam;
+const say=t=>$('msg').textContent=t;
+const cache=()=>{localStorage.setItem('inv-p',JSON.stringify(P));localStorage.setItem('inv-m',JSON.stringify(M));window.pubLater?.()};
+async function send(path,method,body){const x=await fetch(url+path+'.json',{method,body:JSON.stringify(body)});if(!x.ok)throw 0;return x.json()}
+async function save(kind,id,data){
+ if(url)await send('/'+kind+'/'+id,'PUT',data);
+ (kind=='p'?P:M)[id]=data;cache()}
+async function move(id,n){
+ if(url)await send('/p/'+id,'PATCH',{stock:inc(n)});
+ P[id]={...P[id],stock:P[id].stock+(url&&es&&es.got?0:n)};
+ if(url){const v=await (await fetch(url+'/p/'+id+'/stock.json')).json();P[id].stock=v}
+ cache()}
+function put(path,d){const k=path.split('/').filter(Boolean),root={p:P,m:M};
+ if(!k.length){P=d&&d.p||{};M=d&&d.m||{};return}
+ let o=root;for(const x of k.slice(0,-1))o=o[x]=o[x]||{};
+ d===null?delete o[k.at(-1)]:o[k.at(-1)]=d;P=root.p;M=root.m}
+async function connect(){
+ if(es)es.close();es=null;if(!url)return;
+ const remote=await (await fetch(url+'.json')).json()||{};
+ for(const[k,o]of[['p',P],['m',M]])for(const id in o)if(!remote[k]?.[id])await send('/'+k+'/'+id,'PUT',o[id]);
+ es=new EventSource(url+'.json');
+ const on=e=>{const{path,data}=JSON.parse(e.data);
+  if(e.type=='put')put(path,data);else for(const k in data)put(path+'/'+k,data[k]);
+  es.got=true;cache();cart=cart.filter(l=>P[l.id]);if(!['com','aj','ven'].includes(tab))render()};
+ es.addEventListener('put',on);es.addEventListener('patch',on)}
+function nav(){$('nav').innerHTML=Object.entries(TABS).map(([k,v])=>`<button data-t="${k}" class="${k==tab?'on':''}">${v}</button>`).join('')}
+const units=(p,t)=>t=='d'?12:t=='c'?+p.uc||1:1;
+const img=p=>/^data:image\/jpeg;base64,[\w+\/=]+$/.test(p.foto)?`<img src="${p.foto}" alt="">`:'';
+const card=(id,p,extra)=>`<div class="c ${p.stock<=2?'low':''}">${/^data:image\/jpeg;base64,[\w+\/=]+$/.test(p.foto)?`<img src="${p.foto}" alt="">`:''}<div><b>${esc(p.nom)}</b><br>${esc(p.code)}<br>Stock: <b>${+p.stock}</b> u. · ${bs(p.pu)}</div>${extra}</div>`;
+function render(){
+ nav();$('scan').hidden=!(tab=='ven'||tab=='com');
+ const v=$('view'),all=Object.entries(P);
+ if(tab=='ven'){
+  const tot=cart.reduce((s,l)=>s+l.q*(+l.price),0);
+  v.innerHTML=cart.map((l,i)=>`<div class="c">${img(P[l.id])}<div><b>${esc(P[l.id].nom)}</b><br>Precio de lista: ${bs(l.base)}<br>Subtotal: <b>${bs(l.q*l.price)}</b></div><button data-del="${i}" aria-label="Quitar">✕</button><label>Cantidad<input type="number" min="1" value="${l.q}" data-q="${i}"></label><label>Tipo<select data-s="${i}">${Object.entries(TIPOS).map(([k,x])=>`<option value="${k}" ${k==l.tipo?'selected':''}>${x[0]}</option>`).join('')}</select></label><label>Precio (Bs)<input type="number" min="0" step="any" value="${l.price}" data-pr="${i}"></label></div>`).join('')+(cart.length?`<h2>Total: ${bs(tot)}</h2><button class="p" id="sell">Registrar venta</button>`:'<p>Escanea un producto para empezar la venta.</p>');
+ }else if(tab=='com'){
+  const f=(n,l,t='number')=>`<label>${l}<input id="f_${n}" type="${t}" min="0" step="any"></label>`;
+  v.innerHTML=`<h2>Ingresar mercadería</h2><div class="g">${f('code','Código de barras','text')}${f('nom','Nombre','text')}${f('cajas','Cajas compradas')}${f('uc','Unidades por caja')}${f('sueltas','Unidades sueltas')}${f('costo','Costo por unidad (Bs)')}${f('pc','Precio venta por caja')}${f('pu','Precio venta por unidad')}${f('pd','Precio venta por docena')}${f('pud','Unidad por docena (automático)')}</div><p><button id="shot">📷 Sacar foto</button></p><video id="vid" playsinline muted hidden></video><img id="prev" alt="" width="120" hidden><label>O elegir de la galería<input id="foto" type="file" accept="image/*"></label><p><button class="p" id="buy">Guardar compra</button></p>`;
+  photo='';stopVid();$('f_pud').readOnly=true;
+ }else if(tab=='res'){
+  const h=Object.values(M).filter(m=>new Date(m.f).toDateString()==new Date().toDateString()).sort((a,b)=>b.f-a.f),of=t=>h.filter(m=>m.tipo==t),sum=t=>of(t).reduce((s,m)=>s+m.total,0),hora=m=>new Date(m.f).toLocaleTimeString('es-BO');
+  v.innerHTML=`<h2>Ventas de hoy: ${bs(sum('Venta'))}</h2>`+of('Venta').map(m=>(m.items||[]).map(x=>{const d=x.price-x.base;return `<div class="c"><div><b>${esc(x.nom)}</b> <small>${esc(hora(m))}</small><br>${+x.q} × ${esc(TIPOS[x.tipo]?.[0])} a ${bs(x.price)}<br>${d>0?'⬆️ Aumentaste '+bs(d):d<0?'⬇️ Rebajaste '+bs(-d):'Precio normal'}<br>Vendidos / quedan: <b>${+x.n} / ${+x.queda}</b> u.</div></div>`}).join('')).join('')+`<h2>Compras de hoy: ${bs(sum('Compra'))}</h2>`+of('Compra').map(m=>`<div class="c"><div>${esc(m.det)}<br>${bs(m.total)} <small>${esc(hora(m))}</small></div></div>`).join('');
+ }else if(tab=='aj'){
+  v.innerHTML=`<h2>Sincronización</h2><p>${url?'Activada. Copia este código en tu otro equipo.':'Primer equipo: pega la dirección de tu base de datos Firebase. Segundo equipo: pega el código del primero.'}</p><input id="url" value="${esc(url)}" placeholder="https://…firebaseio.com"><p><button class="p" id="link">Conectar</button></p>`;
+ }else if(tab=='his'){
+  const h=Object.values(M).sort((a,b)=>b.f-a.f),hoy=h.filter(m=>m.tipo=='Venta'&&new Date(m.f).toDateString()==new Date().toDateString());
+  v.innerHTML=`<p><button id="bk">Guardar respaldo</button> <button id="rs">Restaurar respaldo</button></p><input id="bkf" type="file" hidden><h2>Vendido hoy: ${bs(hoy.reduce((s,m)=>s+m.total,0))}</h2><p>Ganancia de hoy: ${bs(hoy.reduce((s,m)=>s+m.total-m.costo,0))}</p>`+h.slice(0,100).map(m=>`<div class="c"><div><b>${esc(m.tipo)}</b> · ${bs(m.total)}<br><small>${esc(new Date(m.f).toLocaleString('es-BO'))}<br>${esc(m.det)}</small></div></div>`).join('');
+ }else{
+  const list=all.filter(([,p])=>tab=='ago'?p.stock<=0:p.stock>0).sort((a,b)=>a[1].stock-b[1].stock);
+  v.innerHTML=list.map(([id,p])=>card(id,p,`<button data-re="${esc(id)}">Comprar</button>`)).join('')||'<p>No hay productos aquí.</p>';
+ }
+}
+function fill(id){const p=P[id];if(!p)return;for(const k of['code','nom','uc','costo','pc','pd','pud','pu'])$('f_'+k).value=p[k]??'';unit()}
+const unit=()=>{const d=+$('f_pd').value;$('f_pud').value=d>0?(d/12).toFixed(2):''};
+document.addEventListener('input',e=>{if(e.target.id=='f_pd')unit()});
+function shrink(src,w,h){const c=document.createElement('canvas'),k=Math.min(1,240/Math.max(w,h));c.width=w*k;c.height=h*k;c.getContext('2d').drawImage(src,0,0,c.width,c.height);photo=c.toDataURL('image/jpeg',.7);$('prev').src=photo;$('prev').hidden=false}
+function stopVid(){stream?.getTracks().forEach(t=>t.stop());stream=null}
+async function shot(){const v=$('vid');if(stream){if(!v.videoWidth)return;shrink(v,v.videoWidth,v.videoHeight);stopVid();v.hidden=true;$('shot').textContent='📷 Sacar otra foto';return}
+ await stop();try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});v.srcObject=stream;v.hidden=false;await v.play();$('shot').textContent='✅ Capturar'}catch(e){say('No se pudo abrir la cámara. Revisa el permiso.')}}
+function scanned(raw){
+ const code=raw.trim(),id=code.replace(/[^\w-]/g,'_');if(!code||!ready)return;$('code').value='';
+ if(tab=='com'){$('f_code').value=code;if(P[id]){fill(id);say('Producto ya registrado: ingresa la cantidad.')}else say('Código nuevo: completa los datos.');return}
+ const p=P[id];
+ if(!p)return say('Código no registrado. Ingrésalo en Comprar.');
+ if(p.stock<=0)return say(p.nom+' está agotado.');
+ const l=cart.find(x=>x.id==id&&x.tipo=='u');
+ l?l.q++:cart.push({id,tipo:'u',q:1,price:+p.pu||0,base:+p.pu||0});say(p.nom+' agregado.');render();
+}
+async function sell(){
+ const need={};
+ for(const l of cart){const p=P[l.id];if(!(+l.price>0))return say('Falta el precio "'+TIPOS[l.tipo][0]+'" de '+p.nom);need[l.id]=(need[l.id]||0)+l.q*units(p,l.tipo)}
+ for(const id in need)if(need[id]>P[id].stock)return say('No alcanza el stock de '+P[id].nom+' (quedan '+P[id].stock+').');
+ let total=0,costo=0,det=[],items=[];
+ for(const l of cart){const p=P[l.id];total+=l.q*l.price;costo+=l.q*units(p,l.tipo)*(+p.costo||0);det.push(l.q+' '+TIPOS[l.tipo][0]+' '+p.nom)}
+ for(const id in need)await move(id,-need[id]);
+ for(const l of cart)items.push({nom:P[l.id].nom,tipo:l.tipo,q:l.q,price:+l.price,base:+l.base,n:l.q*units(P[l.id],l.tipo),queda:P[l.id].stock});
+ await save('m',newId(),{tipo:'Venta',f:Date.now(),total,costo,det:det.join(', '),items});
+ const low=Object.keys(need).filter(id=>P[id].stock<=2).map(id=>P[id].nom);
+ cart=[];render();say('Venta registrada.'+(low.length?' Poco stock: '+low.join(', '):''));
+}
+async function buy(){
+ const d={};for(const k of['code','nom','cajas','uc','sueltas','costo','pc','pd','pud','pu'])d[k]=$('f_'+k).value.trim();
+ const id=d.code.replace(/[^\w-]/g,'_'),n=(+d.cajas||0)*(+d.uc||0)+(+d.sueltas||0);
+ if(!id||!d.nom||!(+d.pu>0))return say('Completa código, nombre y precio por unidad.');
+ if(+d.cajas>0&&!(+d.uc>0))return say('Indica las unidades por caja.');
+ if(n<0||(!P[id]&&!n))return say('Indica la cantidad comprada.');
+ const old=P[id]||{stock:0,foto:''},{cajas,sueltas,...rest}=d;
+ for(const k of['uc','costo','pc','pd','pud','pu'])rest[k]=+rest[k]||0;
+ if(P[id]){const{code,...info}=rest,nw={...info,foto:photo||old.foto};if(url)await send('/p/'+id,'PATCH',nw);P[id]={...P[id],...nw};if(n)await move(id,n);cache()}else await save('p',id,{...rest,stock:n,foto:photo});
+ if(n)await save('m',newId(),{tipo:'Compra',f:Date.now(),total:n*rest.costo,costo:0,det:n+' u. de '+d.nom});
+ render();say('Guardado. Stock de '+d.nom+': '+P[id].stock);
+}
+async function link(){
+ let u=$('url').value.trim().replace(/\/+$/,'').replace(/\.json$/,'');
+ if(u&&!/^https:\/\/[\w.-]+\.(firebaseio\.com|firebasedatabase\.app)(\/inv\/[a-f0-9]{32})?$/.test(u))return say('Dirección no válida.');
+ if(u&&!u.includes('/inv/'))u+='/inv/'+[...crypto.getRandomValues(new Uint8Array(16))].map(x=>x.toString(16).padStart(2,'0')).join('');
+ const old=url;url=u;
+ try{await connect();localStorage.setItem('inv-url',url);render();say(url?'Sincronización activada.':'Sincronización desactivada.')}catch(e){url=old;say('No se pudo conectar. Revisa internet y las reglas.')}
+}
+async function run(fn){if(busy||!ready)return;busy=true;try{await fn()}catch(e){say('No se pudo guardar. Revisa la conexión y el stock antes de repetir.')}busy=false}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+ if(d.t){stopVid();stop();tab=d.t;say('');render()}
+ else if(d.del){cart.splice(d.del,1);render()}
+ else if(d.re){tab='com';render();fill(d.re)}
+ else if(b.id=='shot')shot();else if(b.id=='link')link();else if(b.id=='sell')run(sell);else if(b.id=='buy')run(buy);else if(b.id=='cam')camera();else if(b.id=='bk'){const j=JSON.stringify({p:P,m:M});if(window.Android)Android.backup(j);else{const l=document.createElement('a');l.href=URL.createObjectURL(new Blob([j]));l.download='respaldo-inventario.json';l.click()}}else if(b.id=='rs')$('bkf').click()});
+document.addEventListener('change',e=>{const t=e.target,d=t.dataset;
+ if(d.pr){cart[d.pr].price=Math.max(0,+t.value||0);render()}
+ else if(d.q){cart[d.q].q=Math.max(1,Math.floor(+t.value)||1);render()}
+ else if(d.s){const l=cart[d.s];l.tipo=t.value;l.price=l.base=+P[l.id][TIPOS[t.value][1]]||0;render()}
+ else if(t.id=='bkf'&&t.files[0]){t.files[0].text().then(x=>{const j=JSON.parse(x);if(!j.p||!j.m)throw 0;localStorage.setItem('inv-p',JSON.stringify(j.p));localStorage.setItem('inv-m',JSON.stringify(j.m));P=j.p;M=j.m;cart=[];if(url)send('','PATCH',j).catch(()=>say('No se subió el respaldo.'));render();say('Respaldo restaurado.')}).catch(()=>say('Ese archivo no es un respaldo válido.'))}
+ else if(t.id=='f_code')fill(t.value.trim().replace(/[^\w-]/g,'_'));
+ else if(t.id=='foto'&&t.files[0]){const i=new Image();i.onload=()=>shrink(i,i.width,i.height);i.src=URL.createObjectURL(t.files[0])}});
+document.addEventListener('keydown',e=>{if(e.key=='Enter'&&(e.target.id=='code'||e.target.id=='f_code')){e.preventDefault();scanned(e.target.value)}});
+async function stop(){if(!cam)return;const c=cam;cam=null;try{await c.stop();c.clear()}catch(e){}$('cam').textContent='Usar cámara'}
+async function camera(){
+ if(cam)return stop();
+ try{cam=new Html5Qrcode('reader');$('cam').textContent='Cerrar cámara';
+  await cam.start({facingMode:'environment'},{fps:10,qrbox:{width:250,height:120}},t=>{stop();scanned(t)})}
+ catch(e){cam=null;$('cam').textContent='Usar cámara';say('Cámara no disponible aquí. Prueba en Chrome o usa un lector USB/Bluetooth.')}
+}
+(async()=>{
+ try{
+  const c=window.claude,db=c&&await c.use('db'),user=c&&await c.use('user'),uid=user&&await user.id();
+  if(db&&uid){
+   colP=db.collection('data/users/'+uid);colM=db.collection('data/users/'+uid+'/mov/log');
+   const sub=(col,set)=>new Promise((ok,no)=>col.onSnapshot(s=>{const o={};s.docs.forEach(d=>o[d.id]={...d.data()});set(o);ok();if(ready&&(tab=='inv'||tab=='ago'||tab=='his'))render()},no));
+   await Promise.all([sub(colP,o=>P=o),sub(colM,o=>M=o)]);say('');
+  }else{P=JSON.parse(localStorage.getItem('inv-p')||'{}');M=JSON.parse(localStorage.getItem('inv-m')||'{}');say('')}
+  ready=true;render();connect().catch(()=>say('Sin conexión: no podrás guardar cambios hasta tener internet.'));
+ }catch(e){say('No se pudieron cargar los datos. Cierra y vuelve a abrir la aplicación.')}
+})();
+nav();
+</script><script src="ext.js"></script></body></html>
