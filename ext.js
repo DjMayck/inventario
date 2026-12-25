@@ -1,4 +1,4 @@
-const VERSION='4.0';let timer,shopCfg={},qrNew='';
+const VERSION='5.0';let timer,shopCfg={},qrNew='';
 async function shopId(){const h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(url.split('/inv/')[1]));return [...new Uint8Array(h)].slice(0,16).map(x=>x.toString(16).padStart(2,'0')).join('')}
 async function publish(){
  if(!url||!es?.got)return;
@@ -21,7 +21,7 @@ const base_=render;render=function(){base_();if(tab=='aj')shopUI().catch(()=>say
 document.addEventListener('change',e=>{if(e.target.id!='qr'||!e.target.files[0])return;const i=new Image();i.onload=()=>{const c=document.createElement('canvas'),k=Math.min(1,700/Math.max(i.width,i.height));c.width=i.width*k;c.height=i.height*k;const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(i,0,0,c.width,c.height);qrNew=c.toDataURL('image/jpeg',.9);say('QR listo: toca Guardar tienda.')};i.src=URL.createObjectURL(e.target.files[0])});
 document.addEventListener('click',async e=>{if(e.target.id!='shop')return;const wa=$('wa').value.replace(/\D/g,'');if(wa.length<10)return say('Escribe el número con código de país (591…).');
  try{await send('/cfg','PUT',{wa,qr:qrNew||shopCfg.qr||''});await publish();render();say('Tienda guardada.')}catch(x){say('No se pudo guardar.')}});
-async function check(){if(!location.protocol.startsWith('http'))return;try{const{v}=await (await fetch('version.json?'+Date.now(),{cache:'no-store'})).json();if(v!=VERSION&&!$('upd')){const b=document.createElement('button');b.id='upd';b.className='p';b.textContent='📢 Hay una actualización: tocar para instalar';b.onclick=()=>location.reload();document.querySelector('main').prepend(b)}}catch(e){}}
+async function check(){if(!location.protocol.startsWith('http'))return;try{const{v}=await (await fetch('version.json?'+Date.now(),{cache:'no-store'})).json();if(v!=VERSION&&!$('upd')){const b=document.createElement('button');b.id='upd';b.className='p';b.textContent='📢 Hay una actualización: tocar para instalar';b.onclick=async()=>{b.textContent='Actualizando…';try{await Promise.all(['./','index.html','ext.js'].map(f=>fetch(f,{cache:'reload'})))}catch(e){}location.reload()};document.querySelector('main').prepend(b)}}catch(e){}}
 check();setInterval(check,60000);document.addEventListener('visibilitychange',check);
 
 let orders={},done={},feed,feedUrl;
@@ -55,3 +55,14 @@ async function decide(oid,approve){
  await loadOrders();say(approve?'Pedido aprobado y stock actualizado.':'Pedido rechazado.');
 }
 document.addEventListener('click',e=>{const d=e.target.dataset;if(d.ok)run(()=>decide(d.ok,true));else if(d.no)run(()=>decide(d.no,false))});
+const put0=put;put=function(a,b){put0(a,b);P=P||{};M=M||{}};
+const base3=render;render=function(){base3();if(tab!='aj')return;
+ const d=document.createElement('div');d.innerHTML='<h2>Borrar datos</h2><p>Borra todos los productos, el stock y el historial. No se puede deshacer: guarda antes un respaldo en Historial.</p><label>Escribe BORRAR para confirmar<input id="conf" autocomplete="off"></label><p><button id="wipe" style="width:100%;color:var(--r);border-color:var(--r)">🗑️ Borrar todo</button></p>';$('view').append(d)};
+async function wipe(){
+ if($('conf').value.trim().toUpperCase()!='BORRAR')return say('Escribe BORRAR para confirmar.');
+ if(url){if(!es?.got)return say('Sin conexión: no se borró nada.');
+  await loadOrders();for(const[o]of pending())await send('/done/'+o,'PUT','no');
+  await send('','PATCH',{p:null,m:null})}
+ P={};M={};cart=[];cache();if(url)await loadOrders();render();say('Inventario e historial borrados.');
+}
+document.addEventListener('click',e=>{if(e.target.id=='wipe')run(wipe)});
