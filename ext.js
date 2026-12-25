@@ -1,4 +1,4 @@
-const VERSION='5.0';let timer,shopCfg={},qrNew='';
+const VERSION='7.0';let timer,shopCfg={},qrNew='';
 async function shopId(){const h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(url.split('/inv/')[1]));return [...new Uint8Array(h)].slice(0,16).map(x=>x.toString(16).padStart(2,'0')).join('')}
 async function publish(){
  if(!url||!es?.got)return;
@@ -66,3 +66,18 @@ async function wipe(){
  P={};M={};cart=[];cache();if(url)await loadOrders();render();say('Inventario e historial borrados.');
 }
 document.addEventListener('click',e=>{if(e.target.id=='wipe')run(wipe)});
+async function refresh(){
+ say('Actualizando…');
+ try{
+  const{v}=await (await fetch('version.json?'+Date.now(),{cache:'no-store'})).json();
+  if(v!=VERSION){
+   if(cart.length)return say('Hay una versión nueva: registra o quita la venta en curso y vuelve a tocar Actualizar.');
+   await Promise.all(['./','index.html','ext.js'].map(f=>fetch(f,{cache:'reload'})));return location.reload()}
+  if(!url)return say('Ya tienes la última versión. Conecta la sincronización para traer el inventario.');
+  const x=await fetch(url+'.json',{cache:'no-store'});if(!x.ok)throw 0;const r=await x.json()||{};
+  P=r.p||{};M=r.m||{};cart=cart.filter(l=>P[l.id]);cache();await loadOrders();
+  if(tab!='com'&&tab!='aj')render();say('Todo actualizado: '+new Date().toLocaleTimeString('es-BO'));
+ }catch(e){say('No se pudo actualizar. Revisa tu internet.')}
+}
+const rb=document.createElement('button');rb.id='ref';rb.textContent='🔄 Actualizar';rb.style.width='100%';document.querySelector('main').prepend(rb);rb.onclick=()=>run(refresh);
+navigator.serviceWorker?.register('sw.js',{updateViaCache:'none'}).catch(()=>{});
