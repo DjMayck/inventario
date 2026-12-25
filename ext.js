@@ -1,4 +1,4 @@
-const VERSION='8.0';let timer,shopCfg={},qrNew='';
+const VERSION='9.0';let timer,shopCfg={},qrNew='';
 async function shopId(){const h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(url.split('/inv/')[1]));return [...new Uint8Array(h)].slice(0,16).map(x=>x.toString(16).padStart(2,'0')).join('')}
 async function publish(){
  if(!url||!es?.got)return;
@@ -20,7 +20,7 @@ async function shopUI(){
 const base_=render;render=function(){base_();if(tab=='aj')shopUI().catch(()=>say('Sin conexión.'))};
 document.addEventListener('change',e=>{if(e.target.id!='qr'||!e.target.files[0])return;const i=new Image();i.onload=()=>{const c=document.createElement('canvas'),k=Math.min(1,700/Math.max(i.width,i.height));c.width=i.width*k;c.height=i.height*k;const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(i,0,0,c.width,c.height);qrNew=c.toDataURL('image/jpeg',.9);say('QR listo: toca Guardar tienda.')};i.src=URL.createObjectURL(e.target.files[0])});
 document.addEventListener('click',async e=>{if(e.target.id!='shop')return;const wa=$('wa').value.replace(/\D/g,'');if(wa.length<10)return say('Escribe el número con código de país (591…).');
- try{await send('/cfg','PUT',{wa,qr:qrNew||shopCfg.qr||''});await publish();render();say('Tienda guardada.')}catch(x){say('No se pudo guardar.')}});
+ try{await send('/cfg','PATCH',{wa,qr:qrNew||shopCfg.qr||''});await publish();render();say('Tienda guardada.')}catch(x){say('No se pudo guardar.')}});
 async function check(){if(!location.protocol.startsWith('http'))return;try{const{v}=await (await fetch('version.json?'+Date.now(),{cache:'no-store'})).json();if(v!=VERSION&&!$('upd')){const b=document.createElement('button');b.id='upd';b.className='p';b.textContent='📢 Hay una actualización: tocar para instalar';b.onclick=async()=>{b.textContent='Actualizando…';try{await Promise.all(['./','index.html','ext.js'].map(f=>fetch(f,{cache:'reload'})))}catch(e){}location.reload()};document.querySelector('main').prepend(b)}}catch(e){}}
 check();setInterval(check,60000);document.addEventListener('visibilitychange',check);
 
@@ -50,8 +50,8 @@ async function decide(oid,approve){
  if(approve&&(!l.length||l.some(a=>!a.p||!(a.q>0)||a.q>a.p.stock)))return say('No alcanza el stock o el producto ya no existe.');
  await send('/done/'+oid,'PUT',approve?'ok':'no');
  if(approve){const items=[];let total=0,costo=0;
-  for(const a of l){await move(a.id,-a.q);const p=P[a.id];total+=a.q*p.pu;costo+=a.q*(+p.costo||0);items.push({nom:p.nom,tipo:'u',q:a.q,price:+p.pu,base:+p.pu,n:a.q,queda:p.stock})}
-  await save('m',newId(),{tipo:'Venta',f:Date.now(),total,costo,det:'Web #'+x.code+': '+items.map(i=>i.q+' '+i.nom).join(', '),items})}
+  for(const a of l){await move(a.id,-a.q);const p=P[a.id];total+=a.q*p.pu;costo+=a.q*(+p.costo||0);items.push({costo:a.q*(+p.costo||0),nom:p.nom,tipo:'u',q:a.q,price:+p.pu,base:+p.pu,n:a.q,queda:p.stock})}
+  await save('m',newId(),{tipo:'Venta',pago:'QR',f:Date.now(),total,costo,det:'Web #'+x.code+': '+items.map(i=>i.q+' '+i.nom).join(', '),items})}
  await loadOrders();say(approve?'Pedido aprobado y stock actualizado.':'Pedido rechazado.');
 }
 document.addEventListener('click',e=>{const d=e.target.dataset;if(d.ok)run(()=>decide(d.ok,true));else if(d.no)run(()=>decide(d.no,false))});
@@ -121,3 +121,47 @@ async function saveEdit(){
 }
 document.addEventListener('click',e=>{const t=e.target;if(t.dataset.ed){edPhoto='';openEdit(t.dataset.ed)}else if(t.id=='e_no')box.remove();else if(t.id=='e_ok')run(saveEdit).catch(()=>{})});
 document.addEventListener('change',e=>{if(e.target.id!='e_foto'||!e.target.files[0])return;const i=new Image();i.onload=()=>{const c=document.createElement('canvas'),k=Math.min(1,240/Math.max(i.width,i.height));c.width=i.width*k;c.height=i.height*k;c.getContext('2d').drawImage(i,0,0,c.width,c.height);edPhoto=c.toDataURL('image/jpeg',.7)};i.src=URL.createObjectURL(e.target.files[0])});
+
+let pago='Efectivo',find='',last='',day='';
+const aviso=()=>localStorage.getItem('inv-aviso')||'';
+const syncAviso=async()=>{if(!url)return;const v=await (await fetch(url+'/cfg/aviso.json')).json();if(v)localStorage.setItem('inv-aviso',v)};
+syncAviso().catch(()=>{});
+const shrink0=shrink;shrink=function(src,w,h){if(tab!='ven')return shrink0(src,w,h);const c=document.createElement('canvas'),k=Math.min(1,900/Math.max(w,h));c.width=w*k;c.height=h*k;c.getContext('2d').drawImage(src,0,0,c.width,c.height);photo=c.toDataURL('image/jpeg',.75);$('prev').src=photo;$('prev').hidden=false};
+const picks=()=>Object.entries(P).filter(([,p])=>p.stock>0&&(p.nom+' '+p.code+' '+(p.cat||'')).toLowerCase().includes(find.toLowerCase())).sort((a,b)=>(a[1].cat||'').localeCompare(b[1].cat||'')).slice(0,40).map(([id,p])=>card(id,p,`<button data-pick="${esc(p.code)}">➕ Agregar</button>`)).join('')||'<p>Sin resultados.</p>';
+const dk=f=>new Date(f).toLocaleDateString('en-CA');
+const table=(head,rows)=>`<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;text-align:right"><tr>${head.map(h=>`<th>${h}</th>`).join('')}</tr>${rows.map(r=>`<tr style="border-top:1px solid var(--l)">${r.map(c=>`<td style="padding:6px 3px">${c}</td>`).join('')}</tr>`).join('')}</table></div>`;
+function summary(){
+ const all=Object.values(M),today=dk(Date.now()),d=day||today,of=(t,k)=>all.filter(m=>m.tipo==t&&dk(m.f)==k),add=(a,f)=>a.reduce((s,m)=>s+(+f(m)||0),0);
+ const v=of('Venta',d),c=of('Compra',d),tv=add(v,m=>m.total),tc=add(v,m=>m.costo);
+ const lines=v.flatMap(m=>(m.items||[]).map(x=>({...x,pago:m.pago||'Efectivo'})));
+ $('view').innerHTML=`<label>Día<input type="date" id="day" value="${d}"></label><h2>Ventas: ${bs(tv)}</h2><p>${['Efectivo','QR','Transferencia'].map(p=>p+': '+bs(add(v.filter(m=>(m.pago||'Efectivo')==p),m=>m.total))).join(' · ')}</p>`+
+ lines.map(x=>{const df=x.price-x.base;return `<div class="c"><div><b>${esc(x.nom)}</b><br>${+x.q} × ${esc(TIPOS[x.tipo]?.[0])} a ${bs(x.price)} · ${esc(x.pago)}<br>${df>0?'⬆️ Aumentaste '+bs(df):df<0?'⬇️ Rebajaste '+bs(-df):'Precio normal'}<br>Vendidos / quedan: <b>${+x.n} / ${+x.queda}</b></div></div>`}).join('')+
+ `<h2>Compras: ${bs(add(c,m=>m.total))}</h2>`+c.map(m=>`<p>${esc(m.det)}: ${bs(m.total)}</p>`).join('')+
+ '<h2>Costos y ganancia</h2>'+table(['Producto','Venta','Costo','Ganancia'],[...lines.map(x=>[esc(x.nom)+' ('+ +x.n+')',bs(x.q*x.price),x.costo==null?'—':bs(x.costo),x.costo==null?'—':bs(x.q*x.price-x.costo)]),['<b>Total del día</b>',bs(tv),bs(tc),'<b>'+bs(tv-tc)+'</b>']])+
+ '<h2>Historial por día</h2>'+table(['Día','Ventas','Costos','Ganancia'],[...new Set(all.filter(m=>m.tipo=='Venta').map(m=>dk(m.f)))].sort().reverse().map(k=>{const s=of('Venta',k),a=add(s,m=>m.total),b=add(s,m=>m.costo);return[`<button data-day="${k}">${k}</button>`,bs(a),bs(b),bs(a-b)]}));
+}
+const base5=render;render=function(){base5();
+ if(tab=='res')summary();
+ if(tab=='ven'){const v=$('view');
+  if(cart.length)$('sell').insertAdjacentHTML('beforebegin',`<label>Método de pago<select id="pago">${['Efectivo','QR','Transferencia'].map(p=>`<option ${p==pago?'selected':''}>${p}</option>`).join('')}</select></label>`+(pago=='Efectivo'?'':`<p>Comprobante (opcional)</p><p><button id="shot">📷 Sacar foto</button></p><video id="vid" playsinline muted hidden></video><img id="prev" alt="" width="160" ${photo?`src="${photo}"`:'hidden'}><label>O elegir de la galería<input id="foto" type="file" accept="image/*"></label>`));
+  v.insertAdjacentHTML('beforeend',(last?'<p><button id="again" style="width:100%">📤 Enviar último comprobante por WhatsApp</button></p>':'')+`<h2>Elegir del stock</h2><input id="find" placeholder="Buscar por nombre, categoría o código" value="${esc(find)}"><div id="picks">${picks()}</div>`)}
+ if(tab=='aj'){const d=document.createElement('div');d.innerHTML=`<h2>Comprobantes</h2><label>WhatsApp que recibe los comprobantes (con 591)<input id="aviso" type="tel" value="${esc(aviso())}"></label><p><button class="p" id="avisoOk">Guardar número</button></p>`;$('view').prepend(d)}
+};
+function receipt(m,voucher){return new Promise(ok=>{const draw=img=>{const c=document.createElement('canvas'),top=200+m.items.length*40,h=img?img.height*700/img.width:0;c.width=700;c.height=top+h;const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,700,c.height);g.fillStyle='#111';g.font='bold 30px sans-serif';g.fillText('Extracto del pedido',25,50);g.font='22px sans-serif';g.fillText(new Date(m.f).toLocaleString('es-BO')+' · '+m.pago,25,90);m.items.forEach((x,i)=>{g.fillText((x.q+' × '+x.nom).slice(0,42)+' ('+TIPOS[x.tipo][0]+')',25,140+i*40,510);g.fillText(bs(x.q*x.price),550,140+i*40)});g.font='bold 28px sans-serif';g.fillText('Total: '+bs(m.total),25,top-30);if(img)g.drawImage(img,0,top,700,h);ok(c.toDataURL('image/jpeg',.8))};
+ if(!voucher)return draw();const i=new Image();i.onload=()=>draw(i);i.onerror=()=>draw();i.src=voucher})}
+function shareLast(){if(!window.Android?.share)return say('Para enviar por WhatsApp instala el APK nuevo.');if(!aviso())return say('Guarda el número de comprobantes en Ajustes.');Android.share(last.split(',')[1],aviso(),'Comprobante de venta')}
+const sell0=sell;sell=async function(){
+ const lines=cart.map(l=>({costo:l.q*units(P[l.id],l.tipo)*(+P[l.id].costo||0)})),way=pago,voucher=way=='Efectivo'?'':photo,t=Date.now();
+ await sell0();if(cart.length||!lines.length)return;
+ const[id,m]=Object.entries(M).filter(([,m])=>m.tipo=='Venta'&&m.f>=t).sort((a,b)=>b[1].f-a[1].f)[0];
+ const nw={...m,pago:way,items:m.items.map((x,i)=>({...x,costo:lines[i].costo}))};await save('m',id,nw);
+ stopVid();photo='';pago='Efectivo';
+ if(way!='Efectivo'){last=await receipt(nw,voucher);render();shareLast()}else{last='';render()}
+ say('Venta registrada ('+way+').');
+};
+document.addEventListener('input',e=>{if(e.target.id=='find'){find=e.target.value;$('picks').innerHTML=picks()}});
+document.addEventListener('change',e=>{if(e.target.id=='pago'){pago=e.target.value;stopVid();render()}else if(e.target.id=='day'){day=e.target.value;render()}});
+document.addEventListener('click',async e=>{const t=e.target,d=t.dataset;
+ if(d.pick)scanned(d.pick);else if(d.day){day=d.day;render()}else if(t.id=='again')shareLast();
+ else if(t.id=='avisoOk'){const n=$('aviso').value.replace(/\D/g,'');if(n.length<10)return say('Incluye el código de país (591…).');localStorage.setItem('inv-aviso',n);try{if(url)await send('/cfg','PATCH',{aviso:n});say('Número guardado.')}catch(x){say('Guardado solo en este teléfono.')}}});
+render();
