@@ -1,10 +1,10 @@
-const VERSION='7.0';let timer,shopCfg={},qrNew='';
+const VERSION='8.0';let timer,shopCfg={},qrNew='';
 async function shopId(){const h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(url.split('/inv/')[1]));return [...new Uint8Array(h)].slice(0,16).map(x=>x.toString(16).padStart(2,'0')).join('')}
 async function publish(){
  if(!url||!es?.got)return;
  try{const[base,k]=url.split('/inv/'),id=await shopId();
   const cfg=await (await fetch(url+'/cfg.json')).json();if(!cfg)return;
-  const items={};for(const i in P){const p=P[i];if(p.stock>0)items[i]={n:p.nom,pu:+p.pu,s:+p.stock,f:p.foto||''}}
+  const items={};for(const i in P){const p=P[i];if(p.stock>0)items[i]={n:p.nom,pu:+p.pu,s:+p.stock,f:p.foto||'',g:p.cat||''}}
   await fetch(base+'/owners/'+id+'.json',{method:'PUT',body:JSON.stringify(k)});
   const x=await fetch(base+'/.json',{method:'PATCH',body:JSON.stringify({['proof/'+id]:{k,t:{'.sv':'timestamp'}},['cat/'+id]:{items,wa:cfg.wa,qr:cfg.qr||''}})});
   if(!x.ok)throw 0}catch(e){say('La tienda web no se actualizó. Revisa las reglas.')}
@@ -81,3 +81,43 @@ async function refresh(){
 }
 const rb=document.createElement('button');rb.id='ref';rb.textContent='🔄 Actualizar';rb.style.width='100%';document.querySelector('main').prepend(rb);rb.onclick=()=>run(refresh);
 navigator.serviceWorker?.register('sw.js',{updateViaCache:'none'}).catch(()=>{});
+
+const catList=()=>[...new Set(['Peluches','Autos','Muñecas','Juegos de mesa','Didácticos','Otros',...Object.values(P).map(p=>p.cat).filter(Boolean)])];
+const catField=v=>`<label>Categoría<select id="cs"><option value="">Sin categoría</option>${catList().map(c=>`<option ${c==v?'selected':''}>${esc(c)}</option>`).join('')}<option value="+">➕ Nueva categoría…</option></select><input id="cn" placeholder="Nombre de la categoría" hidden></label>`;
+const catValue=box=>{const s=box.querySelector('#cs').value;return s=='+'?box.querySelector('#cn').value.trim():s};
+document.addEventListener('change',e=>{if(e.target.id=='cs')e.target.nextElementSibling.hidden=e.target.value!='+'});
+const fill0=fill;fill=function(id){fill0(id);const s=$('view').querySelector('#cs');if(s&&P[id])s.value=P[id].cat||''};
+const buy0=buy;buy=async function(){
+ const id=$('f_code').value.trim().replace(/[^\w-]/g,'_'),c=catValue($('view'));await buy0();
+ if($('f_code')&&!$('f_code').value&&c&&P[id]){if(url)await send('/p/'+id,'PATCH',{cat:c});P[id]={...P[id],cat:c};cache()}};
+const base4=render;render=function(){base4();
+ if(tab=='com')$('f_nom').parentElement.insertAdjacentHTML('afterend',`<div>${catField('')}</div>`);
+ if(tab!='inv'&&tab!='ago')return;
+ const G={};for(const[id,p]of Object.entries(P))if(tab=='ago'?p.stock<=0:p.stock>0)(G[p.cat||'Sin categoría']??=[]).push([id,p]);
+ $('view').innerHTML=Object.keys(G).sort().map(n=>`<h2>${esc(n)} (${G[n].length})</h2>`+G[n].sort((a,b)=>a[1].stock-b[1].stock).map(([id,p])=>card(id,p,`<button data-ed="${esc(id)}">✏️ Editar</button><button data-re="${esc(id)}">Comprar</button>`)).join('')).join('')||'<p>No hay productos aquí.</p>';
+};
+let edId,edStock,box;
+const FIELDS={code:'Código de barras',nom:'Nombre',stock:'Stock (unidades)',uc:'Unidades por caja',costo:'Costo por unidad',pu:'Precio por unidad',pd:'Precio por docena',pc:'Precio por caja'};
+function openEdit(id){const p=P[id];edId=id;edStock=p.stock;box=document.createElement('div');
+ box.style.cssText='position:fixed;inset:0;overflow:auto;background:var(--bg);padding:16px;z-index:5';
+ box.innerHTML='<h2>Editar producto</h2>'+Object.entries(FIELDS).map(([k,l])=>`<label>${l}<input id="e_${k}" value="${esc(p[k])}" ${k=='code'||k=='nom'?'':'type="number" min="0" step="any"'}></label>`).join('')+catField(p.cat)+'<label>Cambiar foto<input id="e_foto" type="file" accept="image/*"></label><p id="e_msg" role="alert"></p><p><button class="p" id="e_ok">Guardar cambios</button></p><p><button id="e_no" style="width:100%">Cancelar</button></p>';
+ document.body.append(box)}
+let edPhoto='';
+async function saveEdit(){
+ const err=t=>box.querySelector('#e_msg').textContent=t,v=k=>$('e_'+k).value.trim(),old=P[edId];
+ if(!old)return err('Este producto ya no existe.');
+ if(url&&!es?.got)return err('Sin conexión.');
+ const id=v('code').replace(/[^\w-]/g,'_');
+ if(!id||!v('nom')||!(+v('pu')>0))return err('Completa código, nombre y precio por unidad.');
+ if(id!=edId&&P[id])return err('Ya hay un producto con ese código.');
+ const d={code:v('code'),nom:v('nom'),cat:catValue(box),foto:edPhoto||old.foto||''};
+ for(const k of['uc','costo','pu','pd','pc'])d[k]=+v(k)||0;
+ d.pud=+(d.pd/12).toFixed(2);
+ const st=Math.max(0,Math.floor(+v('stock')||0));if(st!=edStock)d.stock=st;
+ const nw={...old,...d};
+ if(url){if(id==edId)await send('/p/'+id,'PATCH',d);else await send('','PATCH',{['p/'+id]:nw,['p/'+edId]:null})}
+ if(id!=edId){delete P[edId];cart=cart.filter(l=>l.id!=edId)}
+ P[id]=nw;cache();box.remove();edPhoto='';render();say('Producto actualizado.');
+}
+document.addEventListener('click',e=>{const t=e.target;if(t.dataset.ed){edPhoto='';openEdit(t.dataset.ed)}else if(t.id=='e_no')box.remove();else if(t.id=='e_ok')run(saveEdit).catch(()=>{})});
+document.addEventListener('change',e=>{if(e.target.id!='e_foto'||!e.target.files[0])return;const i=new Image();i.onload=()=>{const c=document.createElement('canvas'),k=Math.min(1,240/Math.max(i.width,i.height));c.width=i.width*k;c.height=i.height*k;c.getContext('2d').drawImage(i,0,0,c.width,c.height);edPhoto=c.toDataURL('image/jpeg',.7)};i.src=URL.createObjectURL(e.target.files[0])});
