@@ -1,4 +1,4 @@
-const VERSION='3.0';let timer,shopCfg={},qrNew='';
+const VERSION='4.0';let timer,shopCfg={},qrNew='';
 async function shopId(){const h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(url.split('/inv/')[1]));return [...new Uint8Array(h)].slice(0,16).map(x=>x.toString(16).padStart(2,'0')).join('')}
 async function publish(){
  if(!url||!es?.got)return;
@@ -23,3 +23,35 @@ document.addEventListener('click',async e=>{if(e.target.id!='shop')return;const 
  try{await send('/cfg','PUT',{wa,qr:qrNew||shopCfg.qr||''});await publish();render();say('Tienda guardada.')}catch(x){say('No se pudo guardar.')}});
 async function check(){if(!location.protocol.startsWith('http'))return;try{const{v}=await (await fetch('version.json?'+Date.now(),{cache:'no-store'})).json();if(v!=VERSION&&!$('upd')){const b=document.createElement('button');b.id='upd';b.className='p';b.textContent='📢 Hay una actualización: tocar para instalar';b.onclick=()=>location.reload();document.querySelector('main').prepend(b)}}catch(e){}}
 check();setInterval(check,60000);document.addEventListener('visibilitychange',check);
+
+let orders={},done={},feed,feedUrl;
+const pending=()=>Object.entries(orders).filter(([o])=>!done[o]).sort((a,b)=>b[1].t-a[1].t);
+async function loadOrders(){
+ const base=url.split('/inv/')[0];
+ orders=await (await fetch(base+'/orders/'+await shopId()+'.json')).json()||{};
+ done=await (await fetch(url+'/done.json')).json()||{};
+ const n=pending().length;TABS.web='🌐 Web'+(n?' ('+n+')':'');nav();if(tab=='web')render();
+}
+async function watch(){
+ if(url==feedUrl)return;feedUrl=url;feed?.close();feed=null;if(!url)return;
+ feed=new EventSource(url.split('/inv/')[0]+'/orders/'+await shopId()+'.json');
+ const go=()=>loadOrders().catch(()=>say('No se pudieron leer los pedidos web. Revisa las reglas.'));
+ feed.addEventListener('put',go);feed.addEventListener('patch',go);
+}
+TABS.web='🌐 Web';nav();setInterval(watch,3000);
+const lines=o=>Object.entries(o.items||{}).map(([id,q])=>({id,q:Math.floor(+q),p:P[id]}));
+const base2=render;render=function(){base2();if(tab!='web')return;
+ $('view').innerHTML='<h2>Pedidos web</h2>'+(pending().map(([o,x])=>`<div class="c"><div><b>Pedido #${esc(x.code)}</b> <small>${esc(new Date(x.t).toLocaleString('es-BO'))}</small>${lines(x).map(l=>`<br>${l.q} × ${esc(l.p?.nom||l.id)} (stock: ${+l.p?.stock||0})`).join('')}<br><b>Total: ${bs(lines(x).reduce((s,l)=>s+l.q*(+l.p?.pu||0),0))}</b></div><button data-ok="${esc(o)}">✅ Aprobar</button><button data-no="${esc(o)}">❌ Rechazar</button></div>`).join('')||'<p>No hay pedidos pendientes.</p>')};
+async function decide(oid,approve){
+ if(!es?.got)return say('Sin conexión.');
+ const prev=await (await fetch(url+'/done/'+oid+'.json')).json();
+ if(prev){await loadOrders();return say('Ese pedido ya fue atendido.')}
+ const x=orders[oid],l=lines(x);
+ if(approve&&(!l.length||l.some(a=>!a.p||!(a.q>0)||a.q>a.p.stock)))return say('No alcanza el stock o el producto ya no existe.');
+ await send('/done/'+oid,'PUT',approve?'ok':'no');
+ if(approve){const items=[];let total=0,costo=0;
+  for(const a of l){await move(a.id,-a.q);const p=P[a.id];total+=a.q*p.pu;costo+=a.q*(+p.costo||0);items.push({nom:p.nom,tipo:'u',q:a.q,price:+p.pu,base:+p.pu,n:a.q,queda:p.stock})}
+  await save('m',newId(),{tipo:'Venta',f:Date.now(),total,costo,det:'Web #'+x.code+': '+items.map(i=>i.q+' '+i.nom).join(', '),items})}
+ await loadOrders();say(approve?'Pedido aprobado y stock actualizado.':'Pedido rechazado.');
+}
+document.addEventListener('click',e=>{const d=e.target.dataset;if(d.ok)run(()=>decide(d.ok,true));else if(d.no)run(()=>decide(d.no,false))});
